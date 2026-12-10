@@ -202,9 +202,12 @@ def read_csv(p):
 
 def write_csv(p, cols, rows):
     os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w", newline="", encoding="utf-8") as f:
+    tmp = p + ".tmp"  # write a temp file, then swap it in: a crash mid-write can't wipe the archive
+    with open(tmp, "w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=cols, lineterminator="\n"); w.writeheader()
         for k in sorted(rows): w.writerow({c: rows[k].get(c, "") for c in cols})
+        f.flush(); os.fsync(f.fileno())
+    os.replace(tmp, p)
 
 def num(x, d=1):
     return "" if x is None else (round(x, d) if d else int(round(x)))
@@ -242,7 +245,9 @@ def build(backfill_from=None):
     good = [x for x in fac if fac[x][0] is not None]
     for x in fac:
         if fac[x][0] is None and good:
-            near = min(good, key=lambda g: abs((g - x).days)); fac[x] = (fac[near][0], 0)
+            prior = [g for g in good if g < x]  # past data only: a later day's factor would be look-ahead
+            near = max(prior) if prior else min(good)  # no earlier factor (start of a backfill): earliest available
+            fac[x] = (fac[near][0], 0)
     days, d = {}, start
     while d <= end:
         f, n = fac.get(d, (None, 0))
