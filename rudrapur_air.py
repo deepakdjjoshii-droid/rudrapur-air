@@ -332,6 +332,15 @@ def build(backfill_from=None):
     up_hours = sum(int(float(r["kashipur_hours"] or 0)) for r in up_days)
     uptime = {"days": len(up_days), "hours": up_hours, "of": 24 * len(up_days),
               "zero": sum(1 for r in up_days if not int(float(r["kashipur_hours"] or 0)))}
+    # monthly record: our Rudrapur average and Kashipur station uptime, complete days only
+    months = {}
+    for k in sorted(daily):
+        if k >= today.isoformat(): break
+        r = daily[k]; m = months.setdefault(k[:7], {"pm": [], "hrs": 0, "zero": 0, "first": int(k[8:10])})
+        m["pm"].append(float(r["est_pm25"]))
+        h = int(float(r["kashipur_hours"] or 0)); m["hrs"] += h; m["zero"] += (h == 0)
+    record = [{"month": k, "first": v["first"], "days": len(v["pm"]), "pm": round(st.mean(v["pm"])), "over": sum(1 for x in v["pm"] if x > 60),
+               "pct": round(100 * v["hrs"] / (24 * len(v["pm"]))), "zero": v["zero"]} for k, v in sorted(months.items())]
 
     # drivers for today (tonight's lid, today's wind, last-2-day fires)
     drv = []
@@ -368,7 +377,7 @@ def build(backfill_from=None):
 
     data = {"updated": now.strftime("%d %b %Y, %H:%M IST"), "today": today.isoformat(), "factor": cur_f, "now_factor": now_f,
             "factor_hours": cur_n, "now_pm": nowp, "today_row": tday, "strip": strip, "best": bw, "worst": ww,
-            "mon_now": mon_now, "uptime": uptime, "today_hours": tn, "forecast": fc, "history": hist, "drivers": drv}
+            "mon_now": mon_now, "uptime": uptime, "record": record, "today_hours": tn, "forecast": fc, "history": hist, "drivers": drv}
     render(data)
     print(f"Done. Today {tday['est_pm25'] if tday else '?'} µg/m³ ({tday['category'] if tday else '?'}), factor {cur_f} from {cur_n} h.")
 
@@ -468,6 +477,16 @@ def render(D):
     rows = "".join(f'<tr><td>{esc(dlabel(x["date"]))}</td><td class="r">{float(x["est_pm25"]):.0f}</td><td>{esc(x["category"])}</td>'
                    f'<td class="r">{esc(x["kashipur_pm25"] and str(round(float(x["kashipur_pm25"]))) or "–")}</td>'
                    f'<td class="r">{esc(x.get("fires_25km") or "–")}</td></tr>' for x in reversed(D["history"]))
+    MON_EN = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+    def mname(x):  # month label: the running month is "so far", a month the archive starts part-way through says from when
+        y, mo = int(x["month"][:4]), int(x["month"][5:7])
+        en, hi = f"{MON_EN[mo-1]} {y}", f"{HI_MON[mo-1]} {y}"
+        if x["month"] == D["today"][:7]: return bi(en + " (so far)", hi + " (अब तक)")
+        if x["first"] > 1: return bi(en + f' (from {x["first"]} {MON_EN[mo-1]})', hi + f' ({x["first"]} {HI_MON[mo-1]} से)')
+        return bi(en, hi)
+    record_rows = "".join(f'<tr><td>{mname(x)}</td><td class="r">{x["pm"]}</td><td class="r">{x["over"]} / {x["days"]}</td>'
+                          f'<td class="r">{x["pct"]}%</td><td class="r">{x["zero"]}</td></tr>' for x in reversed(D.get("record", [])))
+    promise_days = (date.fromisoformat(D["today"]) - date(2026, 10, 25)).days
     tpl = open(os.path.join(HERE, "template.html"), encoding="utf-8").read()
     rep = {
         "{{UPDATED}}": esc(D["updated"]),
@@ -487,6 +506,7 @@ def render(D):
         "{{CHART}}": chart_svg(D["history"]) if D["history"] else "",
         "{{NDAYS}}": str(len(D["history"])),
         "{{ROWS}}": rows,
+        "{{RECORD}}": record_rows, "{{PROMISE_DAYS}}": str(promise_days),
         "{{WA_EN}}": esc(wa_en), "{{WA_HI}}": esc(wa_hi),
         "{{FACTOR}}": f'{D["factor"]:.2f}', "{{NOW_FACTOR}}": f'{D["now_factor"]:.2f}', "{{TODAY_HOURS}}": str(D["today_hours"]), "{{FACTOR_HOURS}}": str(D["factor_hours"]),
         "{{OG_DESC}}": esc(wa_en[:190]),
